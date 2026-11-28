@@ -428,6 +428,7 @@ export async function approveSalesOrder(orderId: string, approveReason?: string)
           .from('sales_order_headers')
           .select(`
             id, sales_order_number, customer_po_number, sales_pulse_reference_number, order_date, grand_total, sales_name, notes,
+            approved_at, total_amount, tax_rate, shipping_cost,
             customer:customers(name, terms_payment)
           `)
           .eq('id', orderId)
@@ -493,6 +494,12 @@ export async function approveSalesOrder(orderId: string, approveReason?: string)
           );
           if (salesPulseReference) {
             try {
+              // DPP Pengganti scheme (sama persis dengan kalkulasi di form/detail/PDF SO)
+              const dpp = Number(soData.total_amount ?? 0);
+              const isTaxable = Number(soData.tax_rate ?? 0) > 0;
+              const dppPengganti = isTaxable ? Math.round((dpp * 11) / 12) : 0;
+              const taxAmount = isTaxable ? Math.round((dppPengganti * 12) / 100) : 0;
+
               await syncSalesOrderApprovedToSalesPulse({
                 sales_order_id: soData.id,
                 reference_number: salesPulseReference,
@@ -501,6 +508,10 @@ export async function approveSalesOrder(orderId: string, approveReason?: string)
                 total_value: Number(soData.grand_total ?? 0),
                 customer_name: customer?.name || null,
                 customer_po: sanitizeCustomerPoNumber(soData.customer_po_number),
+                approved_at: soData.approved_at,
+                subtotal_gross: dpp,
+                tax_amount: taxAmount,
+                shipping_cost: Number(soData.shipping_cost ?? 0),
                 items: salesPulseItems,
               });
               console.log('[WMS] Sales Pulse sync berhasil:', soData.sales_order_number);
@@ -603,6 +614,13 @@ export async function cancelDeliveredSalesOrder(
   reason: string,
 ): Promise<{ success: boolean; error?: string; adjustmentNumber?: string; salesOrderNumber?: string }> {
   try {
+    // Ambil reference dulu sebelum RPC, sama seperti cancelSalesOrder biasa
+    const { data: soBefore } = await supabase
+      .from('sales_order_headers')
+      .select('id, sales_order_number, customer_po_number, sales_pulse_reference_number')
+      .eq('id', orderId)
+      .single();
+
     const { data, error } = await supabase.rpc('sales_order_cancel_delivered' as never, {
       order_id: orderId,
       reason,
@@ -620,6 +638,28 @@ export async function cancelDeliveredSalesOrder(
     }
 
     const soNumber = result.sales_order_number || '';
+
+    // SO yang sudah delivered pasti sudah pernah di-approve & tersinkron ke Sales Pulse
+    if (soBefore) {
+      const reference = sanitizeSalesPulseReference(
+        soBefore.sales_pulse_reference_number || soBefore.customer_po_number,
+      );
+      if (reference) {
+        try {
+          await syncSalesOrderCancelledToSalesPulse({
+            sales_order_id: soBefore.id,
+            so_number: soBefore.sales_order_number,
+            reference_number: reference,
+            cancelled_at: new Date().toISOString(),
+            reason: reason.trim(),
+          });
+          console.log('[WMS] Sales Pulse SO Cancelled (delivered) sync berhasil:', soBefore.sales_order_number);
+        } catch (cancelSyncErr) {
+          console.warn('[WMS] Gagal sync cancel SO (delivered) ke Sales Pulse:', cancelSyncErr);
+        }
+      }
+    }
+
     const deliveredItems = (result.delivered_items || []).filter(
       (i) => i.product_id && i.batch_id && Number(i.qty) > 0,
     );
@@ -740,6 +780,14 @@ export async function reviseSalesOrderPricing(
     if (error) throw error;
     const result = data as unknown as { success: boolean; error?: string; grand_total?: number };
     if (!result?.success) return { success: false, error: result?.error || 'Gagal koreksi harga' };
+
+    // Perubahan nilai setelah approve tetap harus dikirim ke Sales Pulse
+    try {
+      await syncSalesOrderUpdatedFromDb(orderId);
+    } catch (syncErr) {
+      console.warn('[WMS] Gagal sync revisi harga SO ke Sales Pulse:', syncErr);
+    }
+
     return { success: true, grandTotal: Number(result.grand_total || 0) };
   } catch (error: unknown) {
     return { success: false, error: error instanceof Error ? error.message : 'Failed to revise pricing' };
@@ -796,6 +844,13 @@ export async function reviseSalesOrderQty(
 
     const soNumber = result.sales_order_number || '';
     const grandTotal = Number(result.grand_total || 0);
+
+    // Perubahan nilai setelah approve tetap harus dikirim ke Sales Pulse
+    try {
+      await syncSalesOrderUpdatedFromDb(orderId);
+    } catch (syncErr) {
+      console.warn('[WMS] Gagal sync revisi qty SO ke Sales Pulse:', syncErr);
+    }
 
     // Hitung selisih kelebihan kirim per (item, batch) untuk item yang qty-nya TURUN
     const adjItems: Array<{ product_id: string; batch_id: string; adjustment_qty: number; notes: string }> = [];

@@ -250,6 +250,10 @@ serve(async (req) => {
       const salesOrderId = sanitizeText(body.sales_order_id, 100) || null;
       const customerPo = sanitizeCustomerPo(body.customer_po);
       const totalValueRaw = Number(body.total_value);
+      const approvedAt = sanitizeNullableText(body.approved_at, 40);
+      const subtotalGross = sanitizeNullableNumber(body.subtotal_gross);
+      const taxAmount = sanitizeNullableNumber(body.tax_amount);
+      const shippingCost = sanitizeNullableNumber(body.shipping_cost);
 
       if (!referenceNumber || !soNumber || !soDate || !Number.isFinite(totalValueRaw)) {
         return jsonResponse({ error: "reference_number, so_number, so_date, and total_value are required" }, 400);
@@ -262,6 +266,10 @@ serve(async (req) => {
         total_value: Math.round(totalValueRaw),
         customer_name: customerName,
         ...(customerPo ? { customer_po: customerPo } : {}),
+        ...(approvedAt ? { approved_at: approvedAt } : {}),
+        ...(subtotalGross !== null ? { subtotal_gross: subtotalGross } : {}),
+        ...(taxAmount !== null ? { tax_amount: taxAmount } : {}),
+        ...(shippingCost !== null ? { shipping_cost: shippingCost } : {}),
         items: Array.isArray(body.items)
           ? body.items
               .map((item) => ({

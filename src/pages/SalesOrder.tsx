@@ -162,9 +162,15 @@ function formatDateID(dateStr: string) {
 }
 
 function formatDateTimeID(d: Date) {
-  const date = d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
-  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
-  return `${date} ${time}`;
+  const date = d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric", timeZone: "Asia/Jakarta" });
+  const time = d.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" });
+  return `${date} ${time} WIB`;
+}
+
+// "Hari ini" harus berdasarkan WIB, bukan timezone browser/server — mencegah
+// off-by-one saat dini hari WIB (UTC masih "kemarin").
+function getWibTodayDateString() {
+  return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
 }
 
 export default function SalesOrder() {
@@ -247,7 +253,7 @@ export default function SalesOrder() {
 
   // === Form state ===
   const [soNumber, setSoNumber] = useState("");
-  const [orderDate, setOrderDate] = useState(new Date().toISOString().split("T")[0]);
+  const [orderDate, setOrderDate] = useState(getWibTodayDateString());
   const [customerId, setCustomerId] = useState("");
   const [customerPoNumber, setCustomerPoNumber] = useState("");
   const [salesPulseReferenceNumber, setSalesPulseReferenceNumber] = useState("");
@@ -332,7 +338,7 @@ export default function SalesOrder() {
 
   const resetForm = () => {
     setSoNumber("");
-    setOrderDate(new Date().toISOString().split("T")[0]);
+    setOrderDate(getWibTodayDateString());
     setCustomerId("");
     setCustomerPoNumber("");
     setSalesPulseReferenceNumber("");
@@ -1550,7 +1556,12 @@ export default function SalesOrder() {
 
               <div className="space-y-2">
                 <Label>{language === "en" ? "Order Date" : "Tanggal Order"} *</Label>
-                <Input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} />
+                <Input
+                  type="date"
+                  value={orderDate}
+                  min={!isEditMode ? getWibTodayDateString() : undefined}
+                  onChange={(e) => setOrderDate(e.target.value)}
+                />
               </div>
 
               <div className="space-y-2">

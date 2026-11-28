@@ -125,6 +125,10 @@ interface SyncApprovedSalesOrderPayload {
   total_value: number;
   customer_name?: string | null;
   customer_po?: string | null;
+  approved_at?: string | null;
+  subtotal_gross?: number | null;
+  tax_amount?: number | null;
+  shipping_cost?: number | null;
   items?: Array<{
     sku?: string | null;
     product_name: string;
