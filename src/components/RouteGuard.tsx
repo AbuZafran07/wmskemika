@@ -5,7 +5,8 @@
  * Redirects unauthorized users to dashboard.
  */
 
-import React from 'react';
+import React, { useEffect } from 'react';
+import { toast } from 'sonner';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { canAccessRoute, MenuKey, canAccessMenu } from '@/lib/permissions';
@@ -31,11 +32,23 @@ export function RouteGuard({ children, menuKey }: RouteGuardProps) {
     : canAccessRoute(user.role, location.pathname);
 
   if (!hasAccess) {
+    const params = new URLSearchParams(location.search);
+    if (location.pathname === '/sales-order' && (params.has('id') || params.has('so'))) {
+      return <NoSoAccessRedirect />;
+    }
     // Redirect to dashboard for unauthorized access
     return <Navigate to="/dashboard" replace />;
   }
 
   return <>{children}</>;
+}
+
+// Link langsung ke SO dari user tanpa akses menu Sales Order: beri pesan, lalu ke dashboard.
+function NoSoAccessRedirect() {
+  useEffect(() => {
+    toast.error('Anda tidak punya akses ke SO ini');
+  }, []);
+  return <Navigate to="/dashboard" replace />;
 }
 
 export default RouteGuard;

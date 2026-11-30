@@ -91,7 +91,10 @@ import {
   approveSalesOrderRevision,
   rejectSalesOrderRevision,
   SalesOrderHeader,
+  fetchSalesOrderForLink,
 } from "@/hooks/useSalesOrders";
+import { getSalesOrderSanityWarnings, type SanityWarning } from "@/lib/salesOrderSanity";
+import { Checkbox } from "@/components/ui/checkbox";
 
 import { useSettings } from "@/hooks/usePlanOrders";
 import { useCustomers, useProducts } from "@/hooks/useMasterData";
@@ -199,6 +202,11 @@ export default function SalesOrder() {
   const [isEditMode, setIsEditMode] = useState(false);
   const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  // Pencegah salah ketik (total > Rp5 M / harga > 10× harga jual master)
+  const [saveSanityWarnings, setSaveSanityWarnings] = useState<SanityWarning[]>([]);
+  const [approveSanityWarnings, setApproveSanityWarnings] = useState<SanityWarning[]>([]);
+  const [approveSanityLoading, setApproveSanityLoading] = useState(false);
+  const [approveSanityConfirmed, setApproveSanityConfirmed] = useState(false);
 
   const [isUploading, setIsUploading] = useState(false);
 
@@ -703,7 +711,7 @@ export default function SalesOrder() {
     setIsDialogOpen(true);
   };
 
-  const handleSave = async () => {
+  const handleSave = async (sanityConfirmed = false) => {
     if (!customerId || !customerPoNumber || !salesName || !allocationType || !projectInstansi || !deliveryDeadline) {
       toast.error(language === "en" ? "Please fill all required fields" : "Harap isi semua field wajib");
       return;
@@ -736,6 +744,31 @@ export default function SalesOrder() {
             ? `Warning: ${it.product_name} insufficient stock (Available: ${it.stock_available})`
             : `Peringatan: ${it.product_name} stok tidak cukup (Tersedia: ${it.stock_available})`,
         );
+      }
+    }
+
+    if (!sanityConfirmed) {
+      const productIds = [...new Set(orderItems.map((it) => it.product_id).filter(Boolean))];
+      let sellingPriceById = new Map<string, number | null>();
+      if (productIds.length > 0) {
+        const { data: priceRows, error: priceError } = await supabase
+          .from("products")
+          .select("id, selling_price")
+          .in("id", productIds);
+        if (priceError) console.warn("Gagal memuat harga jual master untuk pengecekan:", priceError);
+        sellingPriceById = new Map((priceRows || []).map((p) => [p.id, p.selling_price]));
+      }
+      const warnings = getSalesOrderSanityWarnings(
+        totals.grandTotal,
+        orderItems.map((it) => ({
+          product_name: it.product_name,
+          unit_price: it.unit_price,
+          selling_price: sellingPriceById.get(it.product_id) ?? null,
+        })),
+      );
+      if (warnings.length > 0) {
+        setSaveSanityWarnings(warnings);
+        return;
       }
     }
 
@@ -823,8 +856,67 @@ export default function SalesOrder() {
     setIsSaving(false);
   };
 
+  // Saat dialog approve dibuka: cek total SO & harga satuan vs harga jual master.
+  useEffect(() => {
+    setApproveSanityConfirmed(false);
+    setApproveSanityWarnings([]);
+    if (!isApproveDialogOpen || !selectedOrder) {
+      setApproveSanityLoading(false);
+      return;
+    }
+    let cancelled = false;
+    const order = selectedOrder;
+    setApproveSanityLoading(true);
+    (async () => {
+      const { data, error } = await supabase
+        .from("sales_order_items")
+        .select("unit_price, instrument_name, product:products(name, selling_price)")
+        .eq("sales_order_id", order.id);
+      if (cancelled) return;
+      if (error) console.warn("Gagal memuat item untuk pengecekan approve:", error);
+      const items = (data || []).map((it: any) => ({
+        product_name: it.product?.name || it.instrument_name || "Item",
+        unit_price: safeNumber(it.unit_price, 0),
+        selling_price: it.product?.selling_price ?? null,
+      }));
+      setApproveSanityWarnings(getSalesOrderSanityWarnings(safeNumber(order.grand_total, 0), items));
+      setApproveSanityLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isApproveDialogOpen, selectedOrder?.id]);
+
+  const renderSanityWarnings = (warnings: SanityWarning[]) => (
+    <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm space-y-1.5">
+      <p className="font-semibold text-foreground flex items-center gap-1.5">
+        <AlertTriangle className="w-4 h-4 text-warning" />
+        {language === "en" ? "Please double-check these values" : "Mohon periksa kembali nilai berikut"}
+      </p>
+      <ul className="list-disc pl-5 space-y-1 text-foreground">
+        {warnings.map((w, idx) =>
+          w.kind === "total" ? (
+            <li key={`total-${idx}`}>
+              {language === "en"
+                ? `SO total ${formatCurrency(w.grandTotal)} is above ${formatCurrency(w.threshold)}.`
+                : `Total SO ${formatCurrency(w.grandTotal)} melebihi ${formatCurrency(w.threshold)}.`}
+            </li>
+          ) : (
+            <li key={`price-${idx}`}>
+              {language === "en"
+                ? `${w.productName}: unit price ${formatCurrency(w.unitPrice)} is ${w.ratio.toFixed(1)}× the master selling price (${formatCurrency(w.sellingPrice)}).`
+                : `${w.productName}: harga satuan ${formatCurrency(w.unitPrice)} = ${w.ratio.toFixed(1)}× harga jual master (${formatCurrency(w.sellingPrice)}).`}
+            </li>
+          ),
+        )}
+      </ul>
+    </div>
+  );
+
   const handleApprove = async () => {
     if (!selectedOrder) return;
+    if (approveSanityLoading || (approveSanityWarnings.length > 0 && !approveSanityConfirmed)) return;
     if (!canApprove) {
       toast.error(
         language === "en"
@@ -1090,20 +1182,56 @@ export default function SalesOrder() {
     }
   };
 
-  // Auto-open detail dialog from URL query param ?id=<salesOrderId>
+  // Link langsung: ?id=<uuid> atau ?so=<nomor SO>. Cari di daftar yang sudah dimuat,
+  // kalau tidak ada ambil langsung dari database (RLS tetap berlaku), lalu buka detail.
   const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkHandledRef = useRef<string | null>(null);
   useEffect(() => {
-    const id = searchParams.get('id');
-    if (!id || salesOrders.length === 0) return;
-    const order = salesOrders.find((o) => o.id === id);
-    if (order) {
-      handleViewDetail(order);
-      const next = new URLSearchParams(searchParams);
-      next.delete('id');
-      setSearchParams(next, { replace: true });
+    const id = searchParams.get('id')?.trim() || null;
+    const soNumber = searchParams.get('so')?.trim() || null;
+    const key = id ? `id:${id}` : soNumber ? `so:${soNumber}` : null;
+    if (!key) {
+      deepLinkHandledRef.current = null;
+      return;
     }
+    if (loading || deepLinkHandledRef.current === key) return;
+    deepLinkHandledRef.current = key;
+
+    const clearLinkParams = () =>
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('id');
+          next.delete('so');
+          return next;
+        },
+        { replace: true },
+      );
+
+    (async () => {
+      const local = salesOrders.find((o) => (id ? o.id === id : o.sales_order_number === soNumber));
+      if (local) {
+        handleViewDetail(local);
+        clearLinkParams();
+        return;
+      }
+      try {
+        const result = await fetchSalesOrderForLink(id ? { id } : { number: soNumber as string });
+        if (result.status === 'found') {
+          handleViewDetail(result.order);
+        } else if (result.status === 'forbidden') {
+          toast.error(language === "en" ? "You don't have access to this SO" : "Anda tidak punya akses ke SO ini");
+        } else {
+          toast.error(language === "en" ? "SO not found" : "SO tidak ditemukan");
+        }
+      } catch (err) {
+        console.error("Failed to open SO link:", err);
+        toast.error(language === "en" ? "SO not found" : "SO tidak ditemukan");
+      }
+      clearLinkParams();
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, salesOrders]);
+  }, [searchParams, loading, salesOrders]);
 
   // === PDF ===
   const handlePreviewPDF = () => {
@@ -1952,7 +2080,7 @@ export default function SalesOrder() {
             >
               {t("common.cancel")}
             </Button>
-            <Button onClick={handleSave} disabled={isSaving}>
+            <Button onClick={() => handleSave()} disabled={isSaving}>
               {isSaving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
               {isEditMode
                 ? language === "en"
@@ -1965,6 +2093,32 @@ export default function SalesOrder() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Konfirmasi pencegah salah ketik saat simpan */}
+      <AlertDialog open={saveSanityWarnings.length > 0} onOpenChange={(open) => { if (!open) setSaveSanityWarnings([]); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{language === "en" ? "Confirm Sales Order values" : "Konfirmasi Nilai Sales Order"}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {language === "en"
+                ? "These values are unusually high. Make sure there is no typo before saving."
+                : "Nilai berikut tidak biasa tinggi. Pastikan tidak ada salah ketik sebelum menyimpan."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {renderSanityWarnings(saveSanityWarnings)}
+          <AlertDialogFooter>
+            <AlertDialogCancel>{language === "en" ? "Check again" : "Periksa Lagi"}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setSaveSanityWarnings([]);
+                handleSave(true);
+              }}
+            >
+              {language === "en" ? "Values are correct, save" : "Nilai Sudah Benar, Simpan"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Approve Dialog */}
       <AlertDialog open={isApproveDialogOpen} onOpenChange={(open) => { setIsApproveDialogOpen(open); if (!open) setApproveReason(""); }}>
@@ -1987,11 +2141,38 @@ export default function SalesOrder() {
               rows={3}
             />
           </div>
+          {approveSanityLoading && (
+            <p className="text-sm text-muted-foreground flex items-center gap-2">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              {language === "en" ? "Checking SO values..." : "Memeriksa nilai SO..."}
+            </p>
+          )}
+          {!approveSanityLoading && approveSanityWarnings.length > 0 && (
+            <div className="space-y-2">
+              {renderSanityWarnings(approveSanityWarnings)}
+              <label className="flex items-start gap-2 text-sm text-foreground cursor-pointer">
+                <Checkbox
+                  checked={approveSanityConfirmed}
+                  onCheckedChange={(v) => setApproveSanityConfirmed(v === true)}
+                  className="mt-0.5"
+                />
+                <span>
+                  {language === "en"
+                    ? "I have checked these values and they are correct."
+                    : "Saya sudah memeriksa dan nilai ini benar."}
+                </span>
+              </label>
+            </div>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={isApproving}>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleApprove}
-              disabled={isApproving}
+              disabled={
+                isApproving ||
+                approveSanityLoading ||
+                (approveSanityWarnings.length > 0 && !approveSanityConfirmed)
+              }
               className="bg-success text-success-foreground hover:bg-success/90"
             >
               {isApproving && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}

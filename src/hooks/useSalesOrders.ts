@@ -82,6 +82,98 @@ export interface InventoryBatch {
   expired_date: string | null;
 }
 
+const SALES_ORDER_LIST_SELECT = `
+        *,
+        customer:customers(id, name, code, pic, phone, terms_payment, address)
+      `;
+
+// Lengkapi SO dengan profil + tanda tangan approver/creator (dipakai di detail & PDF).
+async function enrichSalesOrdersWithPeople<T extends { approved_by?: string | null; created_by?: string | null }>(
+  ordersWithApprover: T[],
+): Promise<T[]> {
+  const approverIds = [...new Set(ordersWithApprover
+    .filter(o => o.approved_by)
+    .map(o => o.approved_by))] as string[];
+  const creatorIds = [...new Set(ordersWithApprover
+    .filter(o => o.created_by)
+    .map(o => o.created_by))] as string[];
+  const allUserIds = [...new Set([...approverIds, ...creatorIds])];
+
+  if (allUserIds.length === 0) return ordersWithApprover;
+
+  const [profilesResult, signaturesResult] = await Promise.all([
+    supabase.from('profiles_chat_view').select('id, full_name').in('id', allUserIds),
+    supabase.from('user_signatures').select('user_id, signature_path').in('user_id', allUserIds)
+  ]);
+
+  const profileMap = new Map(profilesResult.data?.map(p => [p.id as string, p]) || []);
+  const signatureMap = new Map(signaturesResult.data?.map(s => [s.user_id, s.signature_path]) || []);
+
+  const signatureUrlMap = new Map<string, string>();
+  for (const [userId, path] of signatureMap.entries()) {
+    if (path) {
+      const { data: urlData } = await supabase.storage
+        .from('signatures')
+        .createSignedUrl(path, 3600);
+      if (urlData?.signedUrl) {
+        signatureUrlMap.set(userId, urlData.signedUrl);
+      }
+    }
+  }
+
+  return ordersWithApprover.map(order => ({
+    ...order,
+    approver: order.approved_by ? {
+      ...profileMap.get(order.approved_by),
+      signature_url: signatureUrlMap.get(order.approved_by) || null
+    } : null,
+    creator: order.created_by ? {
+      ...profileMap.get(order.created_by),
+      signature_url: signatureUrlMap.get(order.created_by) || null
+    } : null
+  }));
+}
+
+export type SalesOrderLinkResult =
+  | { status: 'found'; order: SalesOrderHeader }
+  | { status: 'not_found' }
+  | { status: 'forbidden' };
+
+/**
+ * Ambil satu SO untuk link langsung (?id=<uuid> atau ?so=<nomor SO>).
+ * Memakai sesi user sehingga RLS yang sama dengan daftar SO tetap berlaku.
+ */
+export async function fetchSalesOrderForLink(
+  ref: { id: string } | { number: string },
+): Promise<SalesOrderLinkResult> {
+  let query = supabase
+    .from('sales_order_headers')
+    .select(SALES_ORDER_LIST_SELECT)
+    .eq('is_deleted', false);
+  if ('id' in ref) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ref.id)) {
+      return { status: 'not_found' };
+    }
+    query = query.eq('id', ref.id);
+  } else {
+    const number = ref.number.trim();
+    if (!number) return { status: 'not_found' };
+    query = query.eq('sales_order_number', number);
+  }
+
+  const { data, error } = await query.limit(1).maybeSingle();
+  if (error) {
+    const code = (error as { code?: string }).code;
+    if (code === '42501' || code === 'PGRST301' || /permission denied/i.test(error.message)) {
+      return { status: 'forbidden' };
+    }
+    throw error;
+  }
+  if (!data) return { status: 'not_found' };
+  const [order] = await enrichSalesOrdersWithPeople([data]);
+  return { status: 'found', order: order as unknown as SalesOrderHeader };
+}
+
 export function useSalesOrders() {
   const [salesOrders, setSalesOrders] = useState<SalesOrderHeader[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,10 +184,7 @@ export function useSalesOrders() {
     // Fetch sales orders with customer data
     const { data, error } = await supabase
       .from('sales_order_headers')
-      .select(`
-        *,
-        customer:customers(id, name, code, pic, phone, terms_payment, address)
-      `)
+      .select(SALES_ORDER_LIST_SELECT)
       .eq('is_deleted', false)
       .order('created_at', { ascending: false });
 
@@ -105,55 +194,7 @@ export function useSalesOrders() {
       return;
     }
 
-    // Collect all user IDs (approvers + creators)
-    const ordersWithApprover = data || [];
-    const approverIds = [...new Set(ordersWithApprover
-      .filter(o => o.approved_by)
-      .map(o => o.approved_by))] as string[];
-    const creatorIds = [...new Set(ordersWithApprover
-      .filter(o => o.created_by)
-      .map(o => o.created_by))] as string[];
-    const allUserIds = [...new Set([...approverIds, ...creatorIds])];
-
-    if (allUserIds.length > 0) {
-      // Fetch profiles and signatures in parallel for all users
-      const [profilesResult, signaturesResult] = await Promise.all([
-        supabase.from('profiles_chat_view').select('id, full_name').in('id', allUserIds),
-        supabase.from('user_signatures').select('user_id, signature_path').in('user_id', allUserIds)
-      ]);
-
-      const profileMap = new Map(profilesResult.data?.map(p => [p.id as string, p]) || []);
-      const signatureMap = new Map(signaturesResult.data?.map(s => [s.user_id, s.signature_path]) || []);
-
-      // Get signed URLs for signatures
-      const signatureUrlMap = new Map<string, string>();
-      for (const [userId, path] of signatureMap.entries()) {
-        if (path) {
-          const { data: urlData } = await supabase.storage
-            .from('signatures')
-            .createSignedUrl(path, 3600);
-          if (urlData?.signedUrl) {
-            signatureUrlMap.set(userId, urlData.signedUrl);
-          }
-        }
-      }
-
-      const enrichedOrders = ordersWithApprover.map(order => ({
-        ...order,
-        approver: order.approved_by ? {
-          ...profileMap.get(order.approved_by),
-          signature_url: signatureUrlMap.get(order.approved_by) || null
-        } : null,
-        creator: order.created_by ? {
-          ...profileMap.get(order.created_by),
-          signature_url: signatureUrlMap.get(order.created_by) || null
-        } : null
-      }));
-
-      setSalesOrders(enrichedOrders);
-    } else {
-      setSalesOrders(ordersWithApprover);
-    }
+    setSalesOrders(await enrichSalesOrdersWithPeople(data || []));
     
     setLoading(false);
   };

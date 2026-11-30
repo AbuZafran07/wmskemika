@@ -1,5 +1,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { buildSoIncentiveFields, isUuid, type SoIncentiveFields } from "./incentive-fields.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -79,6 +80,31 @@ function normalizeReferenceList(payload: unknown, includeSelectedReference: stri
     seen.add(referenceNumber);
     return true;
   });
+}
+
+// Ambil field insentif langsung dari database (sumber kebenaran), bukan dari body client.
+// deno-lint-ignore no-explicit-any
+async function loadSoIncentiveFields(adminClient: any, salesOrderId: string | null): Promise<SoIncentiveFields | null> {
+  if (!isUuid(salesOrderId)) return null;
+  const { data: header, error } = await adminClient
+    .from("sales_order_headers")
+    .select("id, grand_total, total_amount, approved_at")
+    .eq("id", salesOrderId)
+    .maybeSingle();
+  if (error || !header) {
+    if (error) console.error("[sales-pulse-sync] failed to load SO incentive fields:", error.message);
+    return null;
+  }
+  const { data: firstApproval } = await adminClient
+    .from("audit_logs")
+    .select("created_at")
+    .eq("ref_table", "sales_order_headers")
+    .eq("ref_id", salesOrderId)
+    .eq("action", "APPROVE")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .maybeSingle();
+  return buildSoIncentiveFields(header, firstApproval?.created_at ?? null);
 }
 
 async function parseBody(req: Request) {
@@ -251,7 +277,6 @@ serve(async (req) => {
       const customerPo = sanitizeCustomerPo(body.customer_po);
       const totalValueRaw = Number(body.total_value);
       const approvedAt = sanitizeNullableText(body.approved_at, 40);
-      const subtotalGross = sanitizeNullableNumber(body.subtotal_gross);
       const taxAmount = sanitizeNullableNumber(body.tax_amount);
       const shippingCost = sanitizeNullableNumber(body.shipping_cost);
 
@@ -259,15 +284,21 @@ serve(async (req) => {
         return jsonResponse({ error: "reference_number, so_number, so_date, and total_value are required" }, 400);
       }
 
+      const incentive = await loadSoIncentiveFields(adminClient, salesOrderId);
+      if (!incentive) {
+        return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
+      }
+
       const requestPayload = {
+        wms_so_id: incentive.wms_so_id,
         reference_number: referenceNumber,
         so_number: soNumber,
         so_date: soDate,
-        total_value: Math.round(totalValueRaw),
+        total_value: incentive.total_value,
         customer_name: customerName,
         ...(customerPo ? { customer_po: customerPo } : {}),
-        ...(approvedAt ? { approved_at: approvedAt } : {}),
-        ...(subtotalGross !== null ? { subtotal_gross: subtotalGross } : {}),
+        ...((incentive.approved_at ?? approvedAt) ? { approved_at: incentive.approved_at ?? approvedAt } : {}),
+        subtotal_gross: incentive.subtotal_gross,
         ...(taxAmount !== null ? { tax_amount: taxAmount } : {}),
         ...(shippingCost !== null ? { shipping_cost: shippingCost } : {}),
         items: Array.isArray(body.items)
@@ -365,9 +396,6 @@ serve(async (req) => {
         const soDate = sanitizeNullableText(body.so_date, 20);
         const customerName = sanitizeNullableText(body.customer_name, 255);
         const customerPo = sanitizeCustomerPo(body.customer_po);
-        const totalValueRaw = body.total_value === null || body.total_value === undefined || body.total_value === ""
-          ? null
-          : Number(body.total_value);
         const items = Array.isArray(body.items)
           ? body.items
               .map((item) => ({
@@ -382,16 +410,22 @@ serve(async (req) => {
               .filter((item) => item.product_name && item.qty !== null && item.price_per_unit !== null)
           : null;
 
+        const incentive = await loadSoIncentiveFields(adminClient, salesOrderId);
+        if (!incentive) {
+          return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
+        }
+
         // Hanya kirim field yang ada nilainya — backend Sales Pulse tidak akan overwrite field kosong
         requestPayload = {
+          wms_so_id: incentive.wms_so_id,
           so_number: soNumber,
           ...(referenceNumber ? { reference_number: referenceNumber } : {}),
           ...(soDate ? { so_date: soDate } : {}),
           ...(customerName ? { customer_name: customerName } : {}),
           ...(customerPo ? { customer_po: customerPo } : {}),
-          ...(totalValueRaw !== null && Number.isFinite(totalValueRaw)
-            ? { total_value: Math.round(totalValueRaw) }
-            : {}),
+          total_value: incentive.total_value,
+          subtotal_gross: incentive.subtotal_gross,
+          ...(incentive.approved_at ? { approved_at: incentive.approved_at } : {}),
           ...(items && items.length > 0 ? { items } : {}),
         };
       }

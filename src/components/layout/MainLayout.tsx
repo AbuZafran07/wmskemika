@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Outlet, Navigate } from 'react-router-dom';
+import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import AppSidebar from './AppSidebar';
 import AppHeader from './AppHeader';
 import { useAuth } from '@/contexts/AuthContext';
@@ -23,6 +23,7 @@ const COLLAPSED_SIDEBAR_WIDTH = 64;
 
 export default function MainLayout() {
   const { isAuthenticated, isLoading, user } = useAuth();
+  const location = useLocation();
   const [onlineUsers, setOnlineUsers] = useState<OnlineUser[]>([]);
   const [isMobileDrawerOpen, setIsMobileDrawerOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -145,7 +146,13 @@ export default function MainLayout() {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    // Link langsung ke SO (?id= / ?so=) kembali ke link tersebut setelah login.
+    const params = new URLSearchParams(location.search);
+    const isSoDeepLink = location.pathname === '/sales-order' && (params.has('id') || params.has('so'));
+    const loginPath = isSoDeepLink
+      ? `/login?next=${encodeURIComponent(location.pathname + location.search)}`
+      : '/login';
+    return <Navigate to={loginPath} replace />;
   }
 
   return (
