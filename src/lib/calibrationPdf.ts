@@ -1,4 +1,5 @@
 import { calculateProformaTax } from "@/lib/proformaTax";
+import calibrationLetterhead from "@/assets/calibration-letterhead.jpg?inline";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import QRCode from "qrcode";
@@ -183,8 +184,14 @@ async function getSigner(
   return { name: (prof as any)?.full_name || (prof as any)?.email || null, sig };
 }
 
+const letterheadPages = new WeakMap<jsPDF, Set<number>>();
+
 function addBg(doc: jsPDF, bgData: string | null) {
   if (!bgData) return;
+  const page = doc.getCurrentPageInfo().pageNumber;
+  const drawn = letterheadPages.get(doc) ?? new Set<number>();
+  if (drawn.has(page)) return;
+  doc.saveGraphicsState();
   // Inset background slightly so the pre-baked green corner decoration
   // (top-right) does not touch the paper edges. We shrink the image
   // uniformly on top/left/right and keep the bottom flush so the pre-baked
@@ -204,6 +211,9 @@ function addBg(doc: jsPDF, bgData: string | null) {
   doc.rect(0, 0, A4_W, INSET, "F");
   doc.rect(A4_W - INSET, 0, INSET, A4_H, "F");
   doc.rect(0, 0, INSET, A4_H, "F");
+  doc.restoreGraphicsState();
+  drawn.add(page);
+  letterheadPages.set(doc, drawn);
 }
 
 export { docFileName } from "@/lib/fileNaming";
@@ -318,7 +328,7 @@ export async function generateSPKPdf(receiptId: string) {
   }
 
   // 3. Assets
-  const bgData = await imgToBase64("/kop-surat-bg.jpg");
+  const bgData = calibrationLetterhead;
 
   // 4. Build PDF
   const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
@@ -397,7 +407,7 @@ export async function generateSPKPdf(receiptId: string) {
       2: { cellWidth: 32 },
       3: { cellWidth: (CONTENT_W - 64) / 2 },
     },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    willDrawPage: () => { addBg(doc, bgData); },
   });
   let y = (doc as any).lastAutoTable.finalY + 4;
 
@@ -419,7 +429,7 @@ export async function generateSPKPdf(receiptId: string) {
     theme: "grid",
     styles: { fontSize: 9, cellPadding: 2.5, lineColor: [180, 180, 180], lineWidth: 0.2, valign: "top" },
     columnStyles: { 0: { cellWidth: CONTENT_W / 2 }, 1: { cellWidth: CONTENT_W / 2 } },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    willDrawPage: () => { addBg(doc, bgData); },
   });
   y = (doc as any).lastAutoTable.finalY + 4;
 
@@ -443,7 +453,7 @@ export async function generateSPKPdf(receiptId: string) {
       5: { cellWidth: 16, halign: "center" },
       6: { cellWidth: 30, halign: "right" },
     },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    willDrawPage: () => { addBg(doc, bgData); },
   });
   y = (doc as any).lastAutoTable.finalY + 4;
 
@@ -472,7 +482,7 @@ export async function generateSPKPdf(receiptId: string) {
         5: { cellWidth: CONTENT_W * 0.13, halign: "right" },
         6: { cellWidth: CONTENT_W * 0.14, halign: "right" },
       },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 4;
   }
@@ -483,7 +493,7 @@ export async function generateSPKPdf(receiptId: string) {
     margin: { left: M_LEFT, right: M_RIGHT, top: M_TOP, bottom: M_BOTTOM },
     body: [
       [{ content: "Sub-Total", styles: { halign: "right", fontStyle: "bold" } }, { content: fmt(subtotal), styles: { halign: "right" } }],
-      [{ content: "DPP Pengganti (11/12)", styles: { halign: "right", fontStyle: "bold" } }, { content: fmt(dppPengganti), styles: { halign: "right" } }],
+      [{ content: "DPP Pengganti", styles: { halign: "right", fontStyle: "bold" } }, { content: fmt(dppPengganti), styles: { halign: "right" } }],
       [{ content: `PPN ${taxRate}%`, styles: { halign: "right", fontStyle: "bold" } }, { content: fmt(taxAmount), styles: { halign: "right" } }],
       [{ content: "TOTAL", styles: { halign: "right", fontStyle: "bold", fillColor: [245, 247, 252] } }, { content: fmt(grandTotal), styles: { halign: "right", fontStyle: "bold", fillColor: [245, 247, 252] } }],
     ],
@@ -493,7 +503,7 @@ export async function generateSPKPdf(receiptId: string) {
       0: { cellWidth: CONTENT_W - 30, halign: "right" },
       1: { cellWidth: 30, halign: "right" },
     },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    willDrawPage: () => { addBg(doc, bgData); },
   });
   y = (doc as any).lastAutoTable.finalY + 4;
 
@@ -513,7 +523,7 @@ export async function generateSPKPdf(receiptId: string) {
     body: [[terms.map((t, i) => `${i + 1}. ${t}`).join("\n")]],
     theme: "grid",
     styles: { fontSize: 8.5, cellPadding: 2.5, lineColor: [180, 180, 180], lineWidth: 0.2 },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    willDrawPage: () => { addBg(doc, bgData); },
   });
   y = (doc as any).lastAutoTable.finalY + 6;
 
@@ -717,7 +727,7 @@ export async function generateCertificatePdf(
   if (!instruments || instruments.length === 0) throw new Error("Tidak ada data alat kalibrasi");
 
   // 3. Background
-  const bgData = await imgToBase64("/kop-surat-bg.jpg");
+  const bgData = calibrationLetterhead;
 
   // 4. Build PDF — 2 pages per instrument (bilingual ID/EN)
   // Encrypt so certificate cannot be edited/modified/copied. Printing allowed.
@@ -780,7 +790,7 @@ export async function generateCertificatePdf(
         0: { cellWidth: 46 }, 1: { cellWidth: (CONTENT_W - 92) / 2 },
         2: { cellWidth: 46 }, 3: { cellWidth: (CONTENT_W - 92) / 2 },
       },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 3;
 
@@ -826,7 +836,7 @@ export async function generateCertificatePdf(
         0: { cellWidth: 46 }, 1: { cellWidth: (CONTENT_W - 92) / 2 },
         2: { cellWidth: 46 }, 3: { cellWidth: (CONTENT_W - 92) / 2 },
       },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 3;
 
@@ -847,7 +857,7 @@ export async function generateCertificatePdf(
       theme: "grid",
       styles: { fontSize: 8.5, cellPadding: 1.8, lineColor: [180, 180, 180], lineWidth: 0.2, valign: "middle" },
       columnStyles: { 0: { cellWidth: 62 }, 1: { cellWidth: CONTENT_W - 62 } },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 3;
 
@@ -878,7 +888,7 @@ export async function generateCertificatePdf(
       styles: { fontSize: 8.5, cellPadding: 1.8, lineColor: [180, 180, 180], lineWidth: 0.2 },
       headStyles: { fillColor: [235, 238, 245], textColor: 0, fontStyle: "bold" },
       columnStyles: { 0: { cellWidth: 12 } },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 2;
 
@@ -918,7 +928,7 @@ export async function generateCertificatePdf(
       theme: "grid",
       styles: { fontSize: 8.5, cellPadding: 1.8, lineColor: [180, 180, 180], lineWidth: 0.2 },
       columnStyles: { 0: { cellWidth: 70 }, 1: { cellWidth: CONTENT_W - 70 } },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
 
     // ─────────────── PAGE 2 ───────────────
@@ -942,7 +952,7 @@ export async function generateCertificatePdf(
       }]],
       theme: "grid",
       styles: { fontSize: 9, cellPadding: 3, lineColor: [180, 180, 180], lineWidth: 0.2 },
-      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+      willDrawPage: () => { addBg(doc, bgData); },
     });
     y = (doc as any).lastAutoTable.finalY + 5;
 

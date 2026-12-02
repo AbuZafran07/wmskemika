@@ -10,3 +10,5 @@
 - Sales Pulse SO approved/updated webhooks derive wms_so_id, total_value, subtotal_gross, first-approval approved_at, shipping_cost, tax_rate and tax_amount (grand_total − total_amount − shipping_cost, never from tax_rate) server-side from the SO row and earliest APPROVE audit log; client bodies cannot misstate incentive values and legacy tax_rate mismatches do not skew PPN.
 - Calibration SOs are created with tax_rate 11 and their totals come only from the DB recompute triggers; SPK/PI always charge PPN, so the SO must record it too.
 - SO deep links (?id=/?so=) fall back to a single RLS-scoped fetch when the SO is not in the loaded list; access rules are never widened for links.
+
+- SPK and calibration certificates embed the existing letterhead JPEG in their PDF module and draw it once per page before content; missing public-asset requests or repeated table hooks must never remove the letterhead or cover document content.
