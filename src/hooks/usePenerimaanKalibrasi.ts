@@ -272,6 +272,9 @@ export async function createCalibrationReceipt(
         calibration_received_at: toISODate(header.received_date),
         target_completion_date: header.target_completion_date || null,
         customer_request_notes: header.customer_request_notes || null,
+        // Kalibrasi selalu kena PPN (sama dengan SPK & PI). Simpan tarifnya agar total SO
+        // yang dihitung ulang otomatis ikut memuat PPN dan tax_rate sesuai PPN yang ditagih.
+        tax_rate: 11,
         total_amount: grandTotal,
         grand_total: grandTotal,
         created_by: header.created_by,

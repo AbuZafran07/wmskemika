@@ -107,7 +107,6 @@ export function CalibrationInstrumentsPanel({ salesOrderId, salesOrderNumber, ca
     }
     setSaving(true);
     try {
-      const grandTotal = valid.reduce((s, r) => s + (parseFloat(r.unit_price) || 0), 0);
       // Replace strategy: delete then insert (simpler & matches usePenerimaanKalibrasi update)
       const { error: delErr } = await (supabase as any)
         .from("sales_order_items")
@@ -132,12 +131,8 @@ export function CalibrationInstrumentsPanel({ salesOrderId, salesOrderNumber, ca
       }));
       const { error: insErr } = await (supabase as any).from("sales_order_items").insert(payload);
       if (insErr) throw insErr;
-
-      const { error: hdrErr } = await (supabase as any)
-        .from("sales_order_headers")
-        .update({ total_amount: grandTotal, grand_total: grandTotal })
-        .eq("id", salesOrderId);
-      if (hdrErr) throw hdrErr;
+      // Total SO (termasuk PPN sesuai tax_rate & sparepart) dihitung ulang otomatis oleh database
+      // saat item disimpan; jangan ditimpa dari sini agar PPN tidak hilang.
 
       toast.success("Daftar alat tersimpan");
       onChanged?.();

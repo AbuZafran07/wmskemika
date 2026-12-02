@@ -7,5 +7,6 @@
 - Calibration delivery uses the existing finance/admin RPC and permits its delivered/in_progress statuses; checklist writes must succeed before header synchronization, keeping failed saves from closing an SO.
 - Database backups discover public tables dynamically and read them with primary-key keyset pagination; external runs upload bounded parts and a final manifest so incomplete backups are never treated as successful.
 - Google Drive backup attempts persist running status before acknowledgement and return a unique run ID; UI polling accepts only that attempt's terminal status so old results cannot resolve retries.
-- Sales Pulse SO approved/updated webhooks derive wms_so_id, total_value, subtotal_gross and first-approval approved_at server-side from the SO row and earliest APPROVE audit log; client bodies cannot misstate incentive values.
+- Sales Pulse SO approved/updated webhooks derive wms_so_id, total_value, subtotal_gross, first-approval approved_at, shipping_cost, tax_rate and tax_amount (grand_total − total_amount − shipping_cost, never from tax_rate) server-side from the SO row and earliest APPROVE audit log; client bodies cannot misstate incentive values and legacy tax_rate mismatches do not skew PPN.
+- Calibration SOs are created with tax_rate 11 and their totals come only from the DB recompute triggers; SPK/PI always charge PPN, so the SO must record it too.
 - SO deep links (?id=/?so=) fall back to a single RLS-scoped fetch when the SO is not in the loaded list; access rules are never widened for links.

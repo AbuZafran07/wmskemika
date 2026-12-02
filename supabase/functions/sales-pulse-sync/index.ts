@@ -88,7 +88,7 @@ async function loadSoIncentiveFields(adminClient: any, salesOrderId: string | nu
   if (!isUuid(salesOrderId)) return null;
   const { data: header, error } = await adminClient
     .from("sales_order_headers")
-    .select("id, grand_total, total_amount, approved_at")
+    .select("id, grand_total, total_amount, shipping_cost, tax_rate, approved_at")
     .eq("id", salesOrderId)
     .maybeSingle();
   if (error || !header) {
@@ -277,8 +277,6 @@ serve(async (req) => {
       const customerPo = sanitizeCustomerPo(body.customer_po);
       const totalValueRaw = Number(body.total_value);
       const approvedAt = sanitizeNullableText(body.approved_at, 40);
-      const taxAmount = sanitizeNullableNumber(body.tax_amount);
-      const shippingCost = sanitizeNullableNumber(body.shipping_cost);
 
       if (!referenceNumber || !soNumber || !soDate || !Number.isFinite(totalValueRaw)) {
         return jsonResponse({ error: "reference_number, so_number, so_date, and total_value are required" }, 400);
@@ -299,8 +297,10 @@ serve(async (req) => {
         ...(customerPo ? { customer_po: customerPo } : {}),
         ...((incentive.approved_at ?? approvedAt) ? { approved_at: incentive.approved_at ?? approvedAt } : {}),
         subtotal_gross: incentive.subtotal_gross,
-        ...(taxAmount !== null ? { tax_amount: taxAmount } : {}),
-        ...(shippingCost !== null ? { shipping_cost: shippingCost } : {}),
+        // PPN aktual, ongkir & tarif dihitung server dari sales_order_headers (bukan nilai frontend)
+        ...(incentive.tax_amount !== undefined ? { tax_amount: incentive.tax_amount } : {}),
+        shipping_cost: incentive.shipping_cost,
+        tax_rate: incentive.tax_rate,
         items: Array.isArray(body.items)
           ? body.items
               .map((item) => ({
@@ -426,6 +426,9 @@ serve(async (req) => {
           total_value: incentive.total_value,
           subtotal_gross: incentive.subtotal_gross,
           ...(incentive.approved_at ? { approved_at: incentive.approved_at } : {}),
+          ...(incentive.tax_amount !== undefined ? { tax_amount: incentive.tax_amount } : {}),
+          shipping_cost: incentive.shipping_cost,
+          tax_rate: incentive.tax_rate,
           ...(items && items.length > 0 ? { items } : {}),
         };
       }
