@@ -29,3 +29,6 @@ verify_jwt = false
 
 [functions.kemi-export]
 verify_jwt = false
+
+[functions.migrate-helper]
+verify_jwt = false
