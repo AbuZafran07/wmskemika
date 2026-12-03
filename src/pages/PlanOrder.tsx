@@ -1610,7 +1610,7 @@ export default function PlanOrder() {
                       (order.status === "draft" || order.status === "approved") && canCancel("plan_order");
                     const showEdit = order.status === "draft" && canEdit("plan_order");
                     const showDelete = order.status === "draft" && canDelete("plan_order");
-                    const showRequestRevision = order.status === "approved";
+                    const showRequestRevision = order.status === "approved" && canEdit("plan_order");
                     const showApproveRevision = order.status === "revision_requested" && isAdminOrAbove();
                     const showRejectRevision = order.status === "revision_requested" && isAdminOrAbove();
 

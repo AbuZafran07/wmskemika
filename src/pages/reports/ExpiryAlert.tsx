@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Search, Download, RefreshCw, Loader2, AlertTriangle, Calendar, Package } from 'lucide-react';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -183,7 +184,7 @@ export default function ExpiryAlert() {
       item.status
     ]);
 
-    const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n');
+    const csvContent = buildCsv([headers, ...rows]);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);

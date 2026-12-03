@@ -65,6 +65,31 @@ export function validateContactInfo(row: Record<string, string>): {
   };
 }
 
+// Neutralise spreadsheet formula triggers (=, +, -, @, tab, CR) so exported
+// text can never execute as a formula when opened in Excel / Calc.
+const FORMULA_PREFIX = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[-+]?\d+([.,]\d+)*$/;
+
+export function neutralizeCsvValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'bigint') return String(value);
+  const str = String(value);
+  if (str.length > 1 && FORMULA_PREFIX.test(str) && !PLAIN_NUMBER.test(str)) {
+    return `'${str}`;
+  }
+  return str;
+}
+
+/** Quote + escape + neutralise a single CSV cell. */
+export function toCsvCell(value: unknown): string {
+  return `"${neutralizeCsvValue(value).replace(/"/g, '""')}"`;
+}
+
+/** Build CSV text from rows of raw values (header row included). */
+export function buildCsv(rows: unknown[][]): string {
+  return rows.map(row => row.map(toCsvCell).join(',')).join('\n');
+}
+
 // Export data to CSV
 export function exportToCSV<T>(
   data: T[],
@@ -72,7 +97,7 @@ export function exportToCSV<T>(
   filename: string
 ): void {
   // Create header row
-  const headerRow = columns.map(col => `"${col.header}"`).join(',');
+  const headerRow = columns.map(col => toCsvCell(col.header)).join(',');
   
   // Create data rows
   const dataRows = data.map(item => {
@@ -84,14 +109,7 @@ export function exportToCSV<T>(
         value = item[col.key as keyof T];
       }
       
-      // Handle null/undefined
-      if (value === null || value === undefined) {
-        return '""';
-      }
-      
-      // Convert to string and escape quotes
-      const stringValue = String(value).replace(/"/g, '""');
-      return `"${stringValue}"`;
+      return toCsvCell(value);
     }).join(',');
   });
   
@@ -190,7 +208,7 @@ export function downloadCSVTemplate(
   columns: { header: string; example: string }[],
   filename: string
 ): void {
-  const headerRow = columns.map(col => `"${col.header}"`).join(',');
+  const headerRow = columns.map(col => toCsvCell(col.header)).join(',');
   const exampleRow = columns.map(col => `"${col.example}"`).join(',');
   
   const csvContent = [headerRow, exampleRow].join('\n');

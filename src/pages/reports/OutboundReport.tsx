@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Search, Download, CalendarIcon, ArrowUpFromLine, Loader2, MoreHorizontal, Eye, Printer, Info, FileText, FileSpreadsheet, Clock, CheckCircle2, XCircle } from 'lucide-react';
 import {
   Tooltip,
@@ -215,7 +216,7 @@ export default function OutboundReport() {
       });
     });
 
-    const csvContent = [headers, ...rows].map(row => row.map(cell => `"${cell}"`).join(',')).join('\n');
+    const csvContent = buildCsv([headers, ...rows]);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

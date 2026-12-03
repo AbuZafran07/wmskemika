@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Search, Filter, ChevronDown, ChevronRight, Package, Calendar, AlertTriangle, RefreshCw, Loader2, Download } from 'lucide-react';
 import { usePagination } from '@/hooks/usePagination';
 import { DataTablePagination } from '@/components/DataTablePagination';
@@ -231,7 +232,7 @@ export default function DataStock() {
       isOutOfStock(item.totalStock) ? 'Out of Stock' : isLowStock(item.totalStock, item.min_stock) ? 'Low Stock' : 'Available'
     ]);
 
-    const csvContent = [headers, ...rows].map(row => row.join(',')).join('\n');
+    const csvContent = buildCsv([headers, ...rows]);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);

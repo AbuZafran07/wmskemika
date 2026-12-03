@@ -1,6 +1,13 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { buildSoIncentiveFields, isUuid, type SoIncentiveFields } from "./incentive-fields.ts";
+import {
+  loadCustomerSource,
+  loadProductSource,
+  loadSoSource,
+  normalizeNaturalKey,
+  SYNCABLE_SO_STATUSES,
+} from "./so-source.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -269,17 +276,20 @@ serve(async (req) => {
     }
 
     if (action === "wms-so-approved") {
-      const referenceNumber = sanitizeText(body.reference_number, 100);
-      const soNumber = sanitizeText(body.so_number, 100);
-      const soDate = sanitizeText(body.so_date, 20);
-      const customerName = sanitizeText(body.customer_name, 255) || null;
+      // Identifiers and content come from the SO row in WMS, never from the request body.
       const salesOrderId = sanitizeText(body.sales_order_id, 100) || null;
-      const customerPo = sanitizeCustomerPo(body.customer_po);
-      const totalValueRaw = Number(body.total_value);
-      const approvedAt = sanitizeNullableText(body.approved_at, 40);
-
-      if (!referenceNumber || !soNumber || !soDate || !Number.isFinite(totalValueRaw)) {
-        return jsonResponse({ error: "reference_number, so_number, so_date, and total_value are required" }, 400);
+      if (!isUuid(salesOrderId)) {
+        return jsonResponse({ error: "sales_order_id is required" }, 400);
+      }
+      const so = await loadSoSource(adminClient, salesOrderId);
+      if (!so) {
+        return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
+      }
+      if (!SYNCABLE_SO_STATUSES.includes(so.status)) {
+        return jsonResponse({ error: "Sales Order belum di-approve" }, 409);
+      }
+      if (!so.reference_number || !so.so_number || !so.so_date) {
+        return jsonResponse({ error: "Sales Order tidak memiliki reference number Sales Pulse yang valid" }, 400);
       }
 
       const incentive = await loadSoIncentiveFields(adminClient, salesOrderId);
@@ -287,33 +297,23 @@ serve(async (req) => {
         return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
       }
 
+      const referenceNumber = so.reference_number;
+      const customerPo = sanitizeCustomerPo(so.customer_po_raw);
       const requestPayload = {
         wms_so_id: incentive.wms_so_id,
         reference_number: referenceNumber,
-        so_number: soNumber,
-        so_date: soDate,
+        so_number: so.so_number,
+        so_date: so.so_date,
         total_value: incentive.total_value,
-        customer_name: customerName,
+        customer_name: so.customer_name,
         ...(customerPo ? { customer_po: customerPo } : {}),
-        ...((incentive.approved_at ?? approvedAt) ? { approved_at: incentive.approved_at ?? approvedAt } : {}),
+        ...(incentive.approved_at ? { approved_at: incentive.approved_at } : {}),
         subtotal_gross: incentive.subtotal_gross,
         // PPN aktual, ongkir & tarif dihitung server dari sales_order_headers (bukan nilai frontend)
         ...(incentive.tax_amount !== undefined ? { tax_amount: incentive.tax_amount } : {}),
         shipping_cost: incentive.shipping_cost,
         tax_rate: incentive.tax_rate,
-        items: Array.isArray(body.items)
-          ? body.items
-              .map((item) => ({
-                sku: sanitizeNullableText(item?.sku, 100),
-                product_name: sanitizeText(item?.product_name, 255),
-                category: sanitizeNullableText(item?.category, 100),
-                unit: sanitizeNullableText(item?.unit, 50),
-                qty: sanitizePositiveInteger(item?.qty),
-                price_per_unit: sanitizeNullableNumber(item?.price_per_unit),
-                other_cost: sanitizeNullableNumber(item?.other_cost) ?? 0,
-              }))
-              .filter((item) => item.product_name && item.qty !== null && item.price_per_unit !== null)
-          : undefined,
+        items: so.items,
       };
 
       const { data: logRow, error: logError } = await adminClient
@@ -373,10 +373,22 @@ serve(async (req) => {
       const isCancelled = action === "wms-so-cancelled";
       const endpoint = isCancelled ? "/wms-so-cancelled" : "/wms-so-updated";
 
-      const referenceNumber = sanitizeNullableText(body.reference_number, 100);
-      const soNumber = sanitizeText(body.so_number, 100);
+      // Identifiers and content come from the SO row in WMS, never from the request body.
       const salesOrderId = sanitizeText(body.sales_order_id, 100) || null;
-
+      if (!isUuid(salesOrderId)) {
+        return jsonResponse({ error: "sales_order_id is required" }, 400);
+      }
+      const so = await loadSoSource(adminClient, salesOrderId);
+      if (!so) {
+        return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
+      }
+      if (isCancelled ? so.status !== "cancelled" : !SYNCABLE_SO_STATUSES.includes(so.status)) {
+        return jsonResponse({
+          error: isCancelled ? "Sales Order belum dibatalkan" : "Sales Order belum di-approve",
+        }, 409);
+      }
+      const referenceNumber = so.reference_number;
+      const soNumber = so.so_number;
       if (!soNumber) {
         return jsonResponse({ error: "so_number is required" }, 400);
       }
@@ -384,8 +396,8 @@ serve(async (req) => {
       let requestPayload: Record<string, unknown>;
 
       if (isCancelled) {
-        const cancelledAt = sanitizeNullableText(body.cancelled_at, 40) || new Date().toISOString();
-        const reason = sanitizeNullableText(body.reason, 500);
+        const cancelledAt = so.cancelled_at || new Date().toISOString();
+        const reason = sanitizeNullableText(so.cancel_reason ?? body.reason, 500);
         requestPayload = {
           so_number: soNumber,
           ...(referenceNumber ? { reference_number: referenceNumber } : {}),
@@ -393,23 +405,7 @@ serve(async (req) => {
           ...(reason ? { reason } : {}),
         };
       } else {
-        const soDate = sanitizeNullableText(body.so_date, 20);
-        const customerName = sanitizeNullableText(body.customer_name, 255);
-        const customerPo = sanitizeCustomerPo(body.customer_po);
-        const items = Array.isArray(body.items)
-          ? body.items
-              .map((item) => ({
-                sku: sanitizeNullableText(item?.sku, 100),
-                product_name: sanitizeText(item?.product_name, 255),
-                category: sanitizeNullableText(item?.category, 100),
-                unit: sanitizeNullableText(item?.unit, 50),
-                qty: sanitizePositiveInteger(item?.qty),
-                price_per_unit: sanitizeNullableNumber(item?.price_per_unit),
-                other_cost: sanitizeNullableNumber(item?.other_cost) ?? 0,
-              }))
-              .filter((item) => item.product_name && item.qty !== null && item.price_per_unit !== null)
-          : null;
-
+        const customerPo = sanitizeCustomerPo(so.customer_po_raw);
         const incentive = await loadSoIncentiveFields(adminClient, salesOrderId);
         if (!incentive) {
           return jsonResponse({ error: "sales_order_id must reference an existing Sales Order" }, 400);
@@ -420,8 +416,8 @@ serve(async (req) => {
           wms_so_id: incentive.wms_so_id,
           so_number: soNumber,
           ...(referenceNumber ? { reference_number: referenceNumber } : {}),
-          ...(soDate ? { so_date: soDate } : {}),
-          ...(customerName ? { customer_name: customerName } : {}),
+          ...(so.so_date ? { so_date: so.so_date } : {}),
+          ...(so.customer_name ? { customer_name: so.customer_name } : {}),
           ...(customerPo ? { customer_po: customerPo } : {}),
           total_value: incentive.total_value,
           subtotal_gross: incentive.subtotal_gross,
@@ -429,7 +425,7 @@ serve(async (req) => {
           ...(incentive.tax_amount !== undefined ? { tax_amount: incentive.tax_amount } : {}),
           shipping_cost: incentive.shipping_cost,
           tax_rate: incentive.tax_rate,
-          ...(items && items.length > 0 ? { items } : {}),
+          ...(so.items.length > 0 ? { items: so.items } : {}),
         };
       }
 
@@ -494,44 +490,38 @@ serve(async (req) => {
       // Field lain (barcode, description, address, npwp, dll) di-drop di sisi WMS untuk hemat bandwidth.
       let requestPayload: Record<string, unknown>;
 
+      // The caller only names the record (customer code / product SKU); every field sent
+      // to Sales Pulse is read from the WMS master data, never taken from the request body.
       if (isCustomerSync) {
-        const code = sanitizeText(body.code, 50);
-        const name = sanitizeText(body.name, 255);
-        const pic = sanitizeNullableText(body.pic, 255);
-        const phone = sanitizeNullableText(body.phone, 50);
-        const email = sanitizeNullableText(body.email, 255);
-        const city = sanitizeNullableText(body.city, 100);
-        const isActive = typeof body.is_active === "boolean" ? body.is_active : true;
-        // customer_type WMS dikirim apa adanya — Sales Pulse yang melakukan mapping ke segment
-        const customerType = sanitizeNullableText(body.customer_type, 50);
-
+        const code = normalizeNaturalKey(sanitizeText(body.code, 50));
+        if (!code) return jsonResponse({ error: "code and name are required" }, 400);
+        const customer = await loadCustomerSource(adminClient, code);
+        if (!customer) return jsonResponse({ error: "Customer tidak ditemukan di WMS" }, 404);
         requestPayload = {
-          code,
-          name,
-          is_active: isActive,
-          ...(customerType ? { customer_type: customerType } : {}),
-          ...(pic ? { pic } : {}),
-          ...(phone ? { phone } : {}),
-          ...(email ? { email } : {}),
-          ...(city ? { city } : {}),
+          code: customer.code,
+          name: customer.name,
+          is_active: customer.is_active,
+          ...(customer.customer_type ? { customer_type: sanitizeText(customer.customer_type, 50) } : {}),
+          ...(customer.pic ? { pic: sanitizeText(customer.pic, 255) } : {}),
+          ...(customer.phone ? { phone: sanitizeText(customer.phone, 50) } : {}),
+          ...(customer.email ? { email: sanitizeText(customer.email, 255) } : {}),
+          ...(customer.city ? { city: sanitizeText(customer.city, 100) } : {}),
         };
       } else {
-        const sku = sanitizeText(body.sku, 100);
-        const name = sanitizeText(body.name, 255);
-        const sellingPrice = sanitizeNullableNumber(body.selling_price);
-        const purchasePrice = sanitizeNullableNumber(body.purchase_price);
-        const unit = sanitizeNullableText(body.unit, 50);
-        const category = sanitizeNullableText(body.category, 100);
-        const isActive = typeof body.is_active === "boolean" ? body.is_active : true;
-
+        const sku = normalizeNaturalKey(sanitizeText(body.sku, 100));
+        if (!sku) return jsonResponse({ error: "sku and name are required" }, 400);
+        const product = await loadProductSource(adminClient, sku);
+        if (!product) return jsonResponse({ error: "Produk tidak ditemukan di WMS" }, 404);
+        const sellingPrice = sanitizeNullableNumber(product.selling_price);
+        const purchasePrice = sanitizeNullableNumber(product.purchase_price);
         requestPayload = {
-          sku,
-          name,
-          is_active: isActive,
-          ...(sellingPrice !== null ? { selling_price: sellingPrice } : {}),
-          ...(purchasePrice !== null ? { purchase_price: purchasePrice } : {}),
-          ...(unit ? { unit } : {}),
-          ...(category ? { category } : {}),
+          sku: product.sku,
+          name: product.name,
+          is_active: product.is_active,
+          ...(product.selling_price !== null && sellingPrice !== null ? { selling_price: sellingPrice } : {}),
+          ...(product.purchase_price !== null && purchasePrice !== null ? { purchase_price: purchasePrice } : {}),
+          ...(product.unit ? { unit: sanitizeText(product.unit, 50) } : {}),
+          ...(product.category ? { category: sanitizeText(product.category, 100) } : {}),
         };
       }
 

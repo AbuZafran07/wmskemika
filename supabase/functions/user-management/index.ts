@@ -169,6 +169,7 @@ serve(async (req) => {
         if (!user_id) throw new Error("User ID is required");
         if (!isUuid(user_id)) throw new Error("Invalid user ID format");
         if (role && !isValidRole(role)) throw new Error(`Invalid role. Must be one of: ${VALID_ROLES.join(", ")}`);
+        if (is_active === false && user_id === user.id) throw new Error("Cannot deactivate your own account");
 
         const updateData: Record<string, unknown> = {};
         if (full_name !== undefined) updateData.full_name = full_name;
@@ -177,6 +178,14 @@ serve(async (req) => {
         if (Object.keys(updateData).length > 0) {
           const { error: profileError } = await supabaseAdmin.from("profiles").update(updateData).eq("id", user_id);
           if (profileError) throw profileError;
+        }
+
+        // Deactivation also blocks sign-in and ends existing sessions; reactivation lifts it.
+        if (typeof is_active === "boolean") {
+          const { error: banError } = await supabaseAdmin.auth.admin.updateUserById(user_id, {
+            ban_duration: is_active ? "none" : "876000h",
+          });
+          if (banError) throw banError;
         }
 
         if (role) {

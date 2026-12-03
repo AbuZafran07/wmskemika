@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Package, Search, Filter, Download, AlertTriangle, RefreshCw, Loader2 } from 'lucide-react';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -199,38 +200,35 @@ export default function StockReport() {
   };
 
   const handleExport = () => {
-    const csvContent = [
-      ['SKU', 'Product Name', 'Category', 'Unit', 'Total Qty', 'Min Stock', 'Status', 'Batch', 'Batch Qty', 'Expiry Date'].join(','),
-      ...filteredData.flatMap(product => 
-        product.batches.length > 0
-          ? product.batches.map((batch, idx) => 
-              [
-                idx === 0 ? `"${product.sku || ''}"` : '',
-                idx === 0 ? `"${product.name}"` : '',
-                idx === 0 ? `"${product.category}"` : '',
-                idx === 0 ? `"${product.unit}"` : '',
-                idx === 0 ? product.total_qty : '',
-                idx === 0 ? product.min_stock : '',
-                idx === 0 ? getStockStatus(product) : '',
-                `"${batch.batch_no}"`,
-                batch.qty_on_hand,
-                batch.expired_date || '',
-              ].join(',')
-            )
-          : [[
-              `"${product.sku || ''}"`,
-              `"${product.name}"`,
-              `"${product.category}"`,
-              `"${product.unit}"`,
-              product.total_qty,
-              product.min_stock,
-              getStockStatus(product),
-              '',
-              '',
-              '',
-            ].join(',')]
-      )
-    ].join('\n');
+    const header = ['SKU', 'Product Name', 'Category', 'Unit', 'Total Qty', 'Min Stock', 'Status', 'Batch', 'Batch Qty', 'Expiry Date'];
+    const rows: unknown[][] = filteredData.flatMap(product =>
+      product.batches.length > 0
+        ? product.batches.map((batch, idx) => [
+            idx === 0 ? product.sku || '' : '',
+            idx === 0 ? product.name : '',
+            idx === 0 ? product.category : '',
+            idx === 0 ? product.unit : '',
+            idx === 0 ? product.total_qty : '',
+            idx === 0 ? product.min_stock : '',
+            idx === 0 ? getStockStatus(product) : '',
+            batch.batch_no,
+            batch.qty_on_hand,
+            batch.expired_date || '',
+          ])
+        : [[
+            product.sku || '',
+            product.name,
+            product.category,
+            product.unit,
+            product.total_qty,
+            product.min_stock,
+            getStockStatus(product),
+            '',
+            '',
+            '',
+          ]]
+    );
+    const csvContent = buildCsv([header, ...rows]);
 
     const blob = new Blob([csvContent], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);

@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Search, Download, RefreshCw, Filter, FileSpreadsheet, CheckCircle, XCircle, Clock, Loader2 } from 'lucide-react';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -184,7 +185,7 @@ export default function AdjustmentLog() {
       adj.approved_at ? new Date(adj.approved_at).toLocaleString('id-ID') : '-',
     ]);
 
-    const csvContent = [headers.join(','), ...rows.map(row => row.map(cell => `"${cell}"`).join(','))].join('\n');
+    const csvContent = buildCsv([headers, ...rows]);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);

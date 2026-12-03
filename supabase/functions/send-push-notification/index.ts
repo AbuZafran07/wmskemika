@@ -195,7 +195,8 @@ serve(async (req) => {
     const payload = await req.json();
     const { data, user_ids, exclude_user_id } = payload;
     const title = typeof payload.title === 'string' ? payload.title.replace(/[\r\n]+/g, ' ').trim().slice(0, 120) : '';
-    const body = typeof payload.body === 'string' ? payload.body.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
+    let body = typeof payload.body === 'string' ? payload.body.replace(/[\r\n]+/g, ' ').trim().slice(0, 500) : '';
+    const isPrivilegedSender = isCronCaller || callerRoles.some((r) => ['super_admin', 'admin'].includes(r));
 
     if (!title || !body) {
       return new Response(JSON.stringify({ error: 'title and body are required' }), {
@@ -212,9 +213,46 @@ serve(async (req) => {
       return value.slice(0, 500);
     };
     const safeLink = sanitizeLink((data as any)?.link);
-    const safeData = data && typeof data === 'object'
-      ? { ...data, link: safeLink, ...(senderId ? { sender_id: senderId } : {}) }
-      : (senderId ? { link: safeLink, sender_id: senderId } : { link: safeLink });
+    // Only simple, short key/value pairs are forwarded; identity keys are set by the server.
+    const cleanData: Record<string, string> = {};
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      for (const [k, v] of Object.entries(data as Record<string, unknown>).slice(0, 20)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]{0,39}$/.test(k)) continue;
+        if (k === 'link' || k === 'sender_id' || k === 'sender_name') continue;
+        if (v === null || v === undefined || typeof v === 'object') continue;
+        cleanData[k] = String(v).replace(/[\r\n]+/g, ' ').slice(0, 200);
+      }
+    }
+
+    // Non-admin senders: the notification is always attributed to the signed-in sender,
+    // so nobody can impersonate the system or another colleague.
+    let senderName: string | null = null;
+    if (senderId) {
+      const { data: senderProfile } = await supabase
+        .from('profiles')
+        .select('full_name, email, is_active')
+        .eq('id', senderId)
+        .maybeSingle();
+      if (senderProfile?.is_active === false) {
+        return new Response(JSON.stringify({ error: 'Forbidden' }), {
+          status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+      senderName = (senderProfile?.full_name || senderProfile?.email || '').trim().slice(0, 80) || null;
+    }
+    if (!isPrivilegedSender && senderName) {
+      const lowered = `${title} ${body}`.toLowerCase();
+      if (!lowered.includes(senderName.toLowerCase())) {
+        body = `${body} · dari ${senderName}`.slice(0, 600);
+      }
+    }
+
+    const safeData: Record<string, string> = {
+      ...cleanData,
+      link: safeLink,
+      ...(senderId ? { sender_id: senderId } : {}),
+      ...(senderName ? { sender_name: senderName } : {}),
+    };
 
     // Recipient selection is bounded: explicit, validated recipient lists only,
     // and broadcasts (no recipient list) are limited to admins or internal cron calls.
@@ -242,11 +280,28 @@ serve(async (req) => {
       });
     }
 
+    // Recipients must be active internal staff (an assigned role and an active profile).
+    let recipientIds = targetIds;
+    if (targetIds.length > 0) {
+      const [{ data: staffRows }, { data: inactiveRows }] = await Promise.all([
+        supabase.from('user_roles').select('user_id').in('user_id', targetIds),
+        supabase.from('profiles').select('id').in('id', targetIds).eq('is_active', false),
+      ]);
+      const staff = new Set((staffRows || []).map((r: any) => r.user_id));
+      const inactive = new Set((inactiveRows || []).map((r: any) => r.id));
+      recipientIds = targetIds.filter((id) => staff.has(id) && !inactive.has(id));
+      if (recipientIds.length === 0) {
+        return new Response(JSON.stringify({ success: true, sent: 0, message: 'No eligible recipients' }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+    }
+
     // Get FCM tokens for target users
     let query = supabase.from('push_tokens').select('token, user_id');
 
-    if (targetIds.length > 0) {
-      query = query.in('user_id', targetIds);
+    if (recipientIds.length > 0) {
+      query = query.in('user_id', recipientIds);
     }
 
     if (exclude_user_id) {
@@ -294,16 +349,14 @@ serve(async (req) => {
                     body,
                     icon: '/logo-kemika.png',
                     badge: '/favicon.png',
-                    tag: safeData?.tag || 'default',
-                    requireInteraction: safeData?.requireInteraction || false,
+                    tag: safeData.tag || 'default',
+                    requireInteraction: safeData.requireInteraction === 'true',
                   },
                   fcm_options: {
                     link: safeLink,
                   },
                 },
-                data: safeData ? Object.fromEntries(
-                  Object.entries(safeData).map(([k, v]) => [k, String(v)])
-                ) : undefined,
+                data: safeData,
               },
             }),
           }

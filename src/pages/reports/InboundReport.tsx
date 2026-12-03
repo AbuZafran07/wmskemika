@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { buildCsv } from '@/lib/csvUtils';
 import { Search, Download, ArrowDownToLine, CalendarIcon, Loader2, MoreHorizontal, Eye, Printer, FileText, FileSpreadsheet } from 'lucide-react';
 import { usePermissions } from '@/hooks/usePermissions';
 import { Button } from '@/components/ui/button';
@@ -172,8 +173,7 @@ export default function InboundReport() {
   const handleExportCSV = () => {
     const rows = getExportRows();
     const headers = exportColumns.map(c => c.header);
-    const csvRows = rows.map(row => exportColumns.map(c => `"${row[c.key]}"`).join(','));
-    const csvContent = [headers.join(','), ...csvRows].join('\n');
+    const csvContent = buildCsv([headers, ...rows.map(row => exportColumns.map(c => row[c.key]))]);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');

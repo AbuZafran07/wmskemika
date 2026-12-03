@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { toCsvCell } from '@/lib/csvUtils';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -262,11 +263,10 @@ export default function HolidayManager() {
       toast.error('Tidak ada data untuk diekspor');
       return;
     }
-    const lines = ['holiday_date,name'];
-    holidays.forEach(h => {
-      const name = h.name.includes(',') ? `"${h.name}"` : h.name;
-      lines.push(`${h.holiday_date},${name}`);
-    });
+    const lines = [
+      'holiday_date,name',
+      ...holidays.map(h => `${h.holiday_date},${toCsvCell(h.name)}`),
+    ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

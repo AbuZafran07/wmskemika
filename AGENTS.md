@@ -9,6 +9,10 @@
 - Google Drive backup attempts persist running status before acknowledgement and return a unique run ID; UI polling accepts only that attempt's terminal status so old results cannot resolve retries.
 - Sales Pulse SO approved/updated webhooks derive wms_so_id, total_value, subtotal_gross, first-approval approved_at, shipping_cost, tax_rate and tax_amount (grand_total − total_amount − shipping_cost, never from tax_rate) server-side from the SO row and earliest APPROVE audit log; client bodies cannot misstate incentive values and legacy tax_rate mismatches do not skew PPN.
 - Calibration SOs are created with tax_rate 11 and their totals come only from the DB recompute triggers; SPK/PI always charge PPN, so the SO must record it too.
+- Role helpers (has_role/has_any_role/get_user_role/get_user_email) are not executable by anon, answer only for the caller (admins and server contexts excepted) and treat profiles.is_active=false as no role; deactivating a user also bans the auth account, so inactive staff lose all data access.
+- Stock balances (inventory_batches) and plan-order status change only through SECURITY DEFINER workflow RPCs; there is no direct-write RLS for warehouse/purchasing, which keeps approval workflows from being bypassed.
+- Sales Pulse sync builds every outbound SO/product/customer payload from WMS rows (caller only names the record); push notifications from non-admins are attributed to the sender and go only to active staff.
+- All CSV exports go through csvUtils (toCsvCell/buildCsv), which neutralises leading formula characters.
 - SO deep links (?id=/?so=) fall back to a single RLS-scoped fetch when the SO is not in the loaded list; access rules are never widened for links.
 
 - SPK and calibration certificates embed the existing letterhead JPEG in their PDF module and draw it once per page before content; missing public-asset requests or repeated table hooks must never remove the letterhead or cover document content.
