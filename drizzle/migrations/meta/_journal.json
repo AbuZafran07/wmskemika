@@ -50,6 +50,13 @@
       "when": 1796266916583,
       "tag": "0006_security_role_helpers_and_workflow_guards",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796271380254,
+      "tag": "0007_fix_sales_order_cancel_stock_out_reference",
+      "breakpoints": true
     }
   ]
 }
