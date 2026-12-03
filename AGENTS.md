@@ -15,5 +15,6 @@
 - All CSV exports go through csvUtils (toCsvCell/buildCsv), which neutralises leading formula characters.
 - SO deep links (?id=/?so=) fall back to a single RLS-scoped fetch when the SO is not in the loaded list; access rules are never widened for links.
 - SO cancellation reads booking references from stock_out_headers.stock_out_number; regression tests roll back all fixtures and cancellation writes to protect live transactions.
+- migrate-helper is an authenticated no-op scaffold; keep it free of migration and data writes until explicitly requested.
 
 - SPK and calibration certificates embed the existing letterhead JPEG in their PDF module and draw it once per page before content; missing public-asset requests or repeated table hooks must never remove the letterhead or cover document content.
