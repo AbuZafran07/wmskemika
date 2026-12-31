@@ -2035,6 +2035,7 @@ export type Database = {
       sales_order_items: {
         Row: {
           additional_information: string | null
+          bast_special_note: string | null
           calibration_date: string | null
           calibration_gas: string | null
           calibration_method: string | null
@@ -2061,6 +2062,7 @@ export type Database = {
           item_type: string
           measurement_range: string | null
           monitoring_reading: string | null
+          next_calibration_recommendation: string
           notes: string | null
           ordered_qty: number
           product_id: string | null
@@ -2077,6 +2079,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           additional_information?: string | null
+          bast_special_note?: string | null
           calibration_date?: string | null
           calibration_gas?: string | null
           calibration_method?: string | null
@@ -2103,6 +2106,7 @@ export type Database = {
           item_type?: string
           measurement_range?: string | null
           monitoring_reading?: string | null
+          next_calibration_recommendation?: string
           notes?: string | null
           ordered_qty: number
           product_id?: string | null
@@ -2118,6 +2122,7 @@ export type Database = {
         }
         Update: {
           additional_information?: string | null
+          bast_special_note?: string | null
           calibration_date?: string | null
           calibration_gas?: string | null
           calibration_method?: string | null
@@ -2144,6 +2149,7 @@ export type Database = {
           item_type?: string
           measurement_range?: string | null
           monitoring_reading?: string | null
+          next_calibration_recommendation?: string
           notes?: string | null
           ordered_qty?: number
           product_id?: string | null
