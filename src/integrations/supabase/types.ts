@@ -2044,8 +2044,6 @@ export type Database = {
           certificate_revoked_by: string | null
           certificate_revoked_reason: string | null
           certificate_validity_months: number
-          next_calibration_recommendation: string
-          bast_special_note: string | null
           certificate_verify_token: string | null
           condition_notes: string | null
           correction: string | null
@@ -2088,8 +2086,6 @@ export type Database = {
           certificate_revoked_by?: string | null
           certificate_revoked_reason?: string | null
           certificate_validity_months?: number
-          next_calibration_recommendation?: string
-          bast_special_note?: string | null
           certificate_verify_token?: string | null
           condition_notes?: string | null
           correction?: string | null
@@ -2131,8 +2127,6 @@ export type Database = {
           certificate_revoked_by?: string | null
           certificate_revoked_reason?: string | null
           certificate_validity_months?: number
-          next_calibration_recommendation?: string
-          bast_special_note?: string | null
           certificate_verify_token?: string | null
           condition_notes?: string | null
           correction?: string | null
