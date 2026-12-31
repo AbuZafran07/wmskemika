@@ -110,6 +110,8 @@ interface InstrumentDetail {
   additional_information: string | null;
   calibration_date: string | null;
   certificate_validity_months: number;
+  next_calibration_recommendation: "none" | "not_recommended" | "6_months" | "12_months";
+  bast_special_note: string | null;
 }
 
 interface SparePart {
@@ -418,7 +420,8 @@ export default function TrackerKalibrasiCardDetail({
             description, item_type, created_at,
             calibration_gas, traceability, env_temperature, env_humidity,
             standard_applied, monitoring_reading, correction, additional_information,
-            calibration_date, certificate_validity_months
+            calibration_date, certificate_validity_months,
+            next_calibration_recommendation, bast_special_note
           `)
           .eq("sales_order_id", receiptId)
           .eq("item_type", "calibration")
@@ -449,6 +452,10 @@ export default function TrackerKalibrasiCardDetail({
         additional_information: it.additional_information ?? null,
         calibration_date: (it as any).calibration_date ?? null,
         certificate_validity_months: Number(it.certificate_validity_months ?? 12) === 6 ? 6 : 12,
+        next_calibration_recommendation: (["not_recommended", "6_months", "12_months"].includes(it.next_calibration_recommendation)
+          ? it.next_calibration_recommendation
+          : "none") as InstrumentDetail["next_calibration_recommendation"],
+        bast_special_note: it.bast_special_note ?? null,
       }));
 
       const h = (hdr as Record<string, any>) ?? null;
@@ -1154,6 +1161,8 @@ export default function TrackerKalibrasiCardDetail({
           correction: null,
           additional_information: null,
           certificate_validity_months: 12,
+          next_calibration_recommendation: "none",
+          bast_special_note: null,
         },
       ]);
       setNewInstrument({
@@ -2447,7 +2456,7 @@ export default function TrackerKalibrasiCardDetail({
                     </p>
                   </div>
                   <div className="mt-3 max-w-xs">
-                    <Label className="text-xs">Masa Berlaku / Kalibrasi Selanjutnya</Label>
+                    <Label className="text-xs">Masa Berlaku Sertifikat (Expired)</Label>
                     <Select
                       value={String(editingCalDetail.certificate_validity_months ?? 12)}
                       disabled={readOnly}
@@ -2460,7 +2469,46 @@ export default function TrackerKalibrasiCardDetail({
                       </SelectContent>
                     </Select>
                     <p className="text-[11px] text-muted-foreground mt-1">
-                      Menentukan tanggal <b>Kalibrasi Selanjutnya</b> di sertifikat, notifikasi expired, dan verifikasi publik.
+                      Menentukan <b>Masa Berlaku / Valid Until</b> di sertifikat, notifikasi expired, dan verifikasi publik.
+                    </p>
+                  </div>
+
+                  <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50/60 p-3 space-y-3">
+                    <p className="text-[11px] font-bold tracking-wide text-emerald-800">
+                      KHUSUS BAST{" "}
+                      <span className="font-normal text-muted-foreground">(tidak tampil di sertifikat)</span>
+                    </p>
+                    <div className="max-w-sm">
+                      <Label className="text-xs">Rekomendasi Kalibrasi Selanjutnya</Label>
+                      <Select
+                        value={editingCalDetail.next_calibration_recommendation ?? "none"}
+                        disabled={readOnly}
+                        onValueChange={(v) => upd({ next_calibration_recommendation: v as InstrumentDetail["next_calibration_recommendation"] })}
+                      >
+                        <SelectTrigger><SelectValue placeholder="Pilih rekomendasi" /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Tidak ditampilkan</SelectItem>
+                          <SelectItem value="not_recommended">Tidak direkomendasikan untuk kalibrasi selanjutnya</SelectItem>
+                          <SelectItem value="6_months">6 bulan</SelectItem>
+                          <SelectItem value="12_months">1 tahun</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">
+                        Catatan / Kondisi Khusus BAST{" "}
+                        <span className="font-normal text-muted-foreground">(opsional, tercetak di kotak Catatan BAST)</span>
+                      </Label>
+                      <Textarea
+                        rows={2}
+                        value={editingCalDetail.bast_special_note ?? ""}
+                        disabled={readOnly}
+                        onChange={(e) => upd({ bast_special_note: e.target.value })}
+                        placeholder="mis. Nilai span gas tidak sesuai dan tidak tercapai"
+                      />
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Hanya dicetak di BAST untuk customer. Tidak muncul di sertifikat maupun halaman verifikasi publik.
                     </p>
                   </div>
                 </div>
@@ -2498,6 +2546,8 @@ export default function TrackerKalibrasiCardDetail({
                       calibration_date: editingCalDetail.calibration_date || null,
                       certificate_validity_months:
                         Number(editingCalDetail.certificate_validity_months ?? 12) === 6 ? 6 : 12,
+                      next_calibration_recommendation: editingCalDetail.next_calibration_recommendation ?? "none",
+                      bast_special_note: editingCalDetail.bast_special_note?.trim() || null,
                     })
                     .eq('id', editingCalDetail.id);
                   setSavingCalDetail(false);
