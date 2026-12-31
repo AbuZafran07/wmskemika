@@ -4,7 +4,7 @@ import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import QRCode from "qrcode";
 import { supabase } from "@/integrations/supabase/client";
-import { format } from "date-fns";
+import { format, addMonths } from "date-fns";
 import { id as idLocale } from "date-fns/locale";
 
 // Public subdomain used for certificate verification QR codes and links.
@@ -910,7 +910,7 @@ export async function generateCertificatePdf(
           item.additional_information || "----",
         ],
         [
-          { content: "Kalibrasi Selanjutnya / Next Calibration", styles: { fontStyle: "bold", fillColor: [245, 247, 252] } },
+          { content: "Masa Berlaku / Valid Until", styles: { fontStyle: "bold", fillColor: [245, 247, 252] } },
           fmtDate(
             item.next_calibration_date ??
               (item.calibration_date || completedAt || item.certificate_issued_at
@@ -1065,7 +1065,7 @@ export async function generateBASTPdf(receiptId: string) {
 
   const { data: rawItems } = await (supabase as any)
     .from("sales_order_items")
-    .select("instrument_name, instrument_brand_model, instrument_serial_number, description, certificate_number, created_at")
+    .select("instrument_name, instrument_brand_model, instrument_serial_number, description, certificate_number, created_at, calibration_date, next_calibration_recommendation, bast_special_note")
     .eq("sales_order_id", receiptId)
     .eq("item_type", "calibration")
     .order("created_at", { ascending: true });
@@ -1076,6 +1076,9 @@ export async function generateBASTPdf(receiptId: string) {
     brand: it.instrument_brand_model ?? "-",
     serial: it.instrument_serial_number ?? "-",
     cert: it.certificate_number ?? "-",
+    calDate: it.calibration_date ?? null,
+    reco: it.next_calibration_recommendation ?? "none",
+    bastNote: (it.bast_special_note ?? "").trim(),
   }));
 
   // Tanggal serah terima = saat kartu tracker dipindahkan ke kolom "Delivered"
@@ -1291,7 +1294,87 @@ export async function generateBASTPdf(receiptId: string) {
   });
   y = (doc as any).lastAutoTable.finalY + 3;
 
-  // D. PERNYATAAN
+  // D. REKOMENDASI KALIBRASI SELANJUTNYA — khusus BAST (bukan sertifikat).
+  // 3 kolom: No. | Nama / Jenis Alat | Rekomendasi. Hanya alat yang punya rekomendasi.
+  // No. memakai nomor urut alat yang SAMA dengan tabel B (it.no), bukan di-renumber,
+  // supaya jelas merujuk alat yang mana bila customer punya beberapa alat.
+  const recoRows = instruments
+    .filter((it) => it.reco && it.reco !== "none")
+    .map((it) => {
+      let text = "";
+      if (it.reco === "not_recommended") {
+        text = "Tidak direkomendasikan untuk kalibrasi selanjutnya";
+      } else {
+        const months = it.reco === "6_months" ? 6 : 12;
+        const label = months === 6 ? "6 bulan" : "1 tahun";
+        // Tanggal dasar: Tanggal Kalibrasi; fallback ke tanggal serah terima.
+        // Pakai format yyyy-MM-dd lalu fmtDate agar hari tidak bergeser karena timezone.
+        const baseStr = it.calDate ? String(it.calDate).slice(0, 10) : format(handoverDate, "yyyy-MM-dd");
+        const dueStr = format(addMonths(new Date(baseStr + "T00:00:00"), months), "yyyy-MM-dd");
+        text = `${fmtDate(dueStr)} (${label})`;
+      }
+      return [
+        { content: String(it.no), styles: { halign: "center" } },
+        it.name || "",
+        text,
+      ];
+    });
+
+  if (recoRows.length > 0) {
+    autoTable(doc, {
+      startY: y,
+      margin: { left: M_LEFT, right: M_RIGHT, top: M_TOP, bottom: M_BOTTOM },
+      head: [
+        [{ content: "D.  REKOMENDASI KALIBRASI SELANJUTNYA", colSpan: 3, styles: { halign: "left", fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold" } }],
+        [
+          { content: "No.", styles: { halign: "center" } },
+          { content: "Nama / Jenis Alat", styles: { halign: "center" } },
+          { content: "Rekomendasi", styles: { halign: "center" } },
+        ],
+      ],
+      body: recoRows as any,
+      theme: "grid",
+      styles: { fontSize: 8.5, cellPadding: 2, lineColor: [180, 180, 180], lineWidth: 0.2, valign: "top", overflow: "linebreak" },
+      tableWidth: CONTENT_W,
+      rowPageBreak: "avoid",
+      columnStyles: {
+        0: { cellWidth: 10, halign: "center" },
+        1: { cellWidth: (CONTENT_W - 10) / 2 },
+        2: { cellWidth: (CONTENT_W - 10) / 2 },
+      } as any,
+      headStyles: { fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold", halign: "center" },
+      didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+    });
+    y = (doc as any).lastAutoTable.finalY + 3;
+  }
+
+  // Kotak "Catatan / Kondisi Khusus" — DINAIKKAN ke sini (sebelumnya di bawah Pernyataan, sebelum TTD).
+  // Isi diambil dari input "Catatan / Kondisi Khusus BAST" per alat.
+  // 1 alat  -> teks catatan apa adanya.
+  // >1 alat -> satu baris per alat yang punya catatan: "1. Nama alat: catatan".
+  const notedItems = instruments.filter((it) => it.bastNote);
+  const bastNoteText =
+    notedItems.length === 0
+      ? ""
+      : instruments.length === 1
+        ? notedItems[0].bastNote
+        : notedItems.map((it) => `${it.no}. ${it.name}: ${it.bastNote}`).join("\n");
+
+  autoTable(doc, {
+    startY: y,
+    margin: { left: M_LEFT, right: M_RIGHT, top: M_TOP, bottom: M_BOTTOM },
+    head: [[{ content: "Catatan / Kondisi Khusus", styles: { halign: "left", fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold" } }]],
+    // Kosong -> tinggi minimum 14 mm agar tetap bisa ditulis tangan.
+    body: [[{ content: bastNoteText, styles: { minCellHeight: 14 } }]],
+    theme: "grid",
+    styles: { fontSize: 8.5, cellPadding: 2.5, lineColor: [180, 180, 180], lineWidth: 0.2, overflow: "linebreak" },
+    tableWidth: CONTENT_W,
+    rowPageBreak: "avoid",
+    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
+  });
+  y = (doc as any).lastAutoTable.finalY + 3;
+
+  // D/E. PERNYATAAN
   const pernyataan = [
     "Alat dan sertifikat kalibrasi telah diserahterimakan dengan baik dan lengkap.",
     "Pihak penerima telah memeriksa kondisi alat dan dokumen serta menyatakan sesuai.",
@@ -1301,43 +1384,19 @@ export async function generateBASTPdf(receiptId: string) {
   autoTable(doc, {
     startY: y,
     margin: { left: M_LEFT, right: M_RIGHT, top: M_TOP, bottom: M_BOTTOM },
-    head: [[{ content: "D.  PERNYATAAN SERAH TERIMA", styles: { halign: "left", fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold" } }]],
+    head: [[{ content: `${recoRows.length > 0 ? "E" : "D"}.  PERNYATAAN SERAH TERIMA`, styles: { halign: "left", fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold" } }]],
     body: [[pernyataan.map((t, i) => `${i + 1}. ${t}`).join("\n")]],
     theme: "grid",
     styles: { fontSize: 8.5, cellPadding: 2.5, lineColor: [180, 180, 180], lineWidth: 0.2 },
+    rowPageBreak: "avoid",
     didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
   });
   y = (doc as any).lastAutoTable.finalY + 3;
 
-  // ── Catatan + tanda tangan diperlakukan sebagai satu blok agar TTD tidak
-  // terlempar sendirian ke halaman berikutnya. Area bawah dibatasi sebelum kop.
+  // ── Blok tanda tangan. Area bawah dibatasi sebelum kop.
+  // (Kotak Catatan / Kondisi Khusus sudah dipindah ke atas Pernyataan.)
   const BAST_CONTENT_BOTTOM = 222;
   const SIG_BLOCK_H = 25;
-  const NOTE_HEAD_H = 7;
-  const NOTE_MIN_H = 7;
-  const NOTE_MAX_H = 10;
-  const GROUP_GAP = 3;
-
-  let avail = BAST_CONTENT_BOTTOM - y - SIG_BLOCK_H - NOTE_HEAD_H - GROUP_GAP;
-  if (avail < NOTE_MIN_H) {
-    // Jika seluruh grup benar-benar tidak muat, pindahkan keduanya bersama-sama.
-    doc.addPage();
-    addBg(doc, bgData);
-    y = M_TOP;
-    avail = BAST_CONTENT_BOTTOM - y - SIG_BLOCK_H - NOTE_HEAD_H - GROUP_GAP;
-  }
-  const noteH = Math.max(NOTE_MIN_H, Math.min(NOTE_MAX_H, avail));
-
-  autoTable(doc, {
-    startY: y,
-    margin: { left: M_LEFT, right: M_RIGHT, top: M_TOP, bottom: M_BOTTOM },
-    head: [[{ content: "Catatan / Kondisi Khusus", styles: { halign: "left", fillColor: [245, 247, 252], textColor: 0, fontStyle: "bold" } }]],
-    body: [[{ content: "", styles: { minCellHeight: noteH } }]],
-    theme: "grid",
-    styles: { fontSize: 8.5, cellPadding: 2.5, lineColor: [180, 180, 180], lineWidth: 0.2 },
-    didDrawPage: (data) => { if (data.pageNumber > 1) addBg(doc, bgData); },
-  });
-  y = (doc as any).lastAutoTable.finalY + GROUP_GAP;
 
   // Guard berdasarkan tinggi frame sebenarnya, tanpa menghitung ulang tinggi
   // catatan yang sebelumnya membuat blok TTD terlalu cepat pindah halaman.
